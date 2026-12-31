@@ -1,6 +1,8 @@
 """Tests for the on-disk headhunting record store."""
 
 import json
+import os
+from unittest.mock import patch
 
 import pytest
 
@@ -105,8 +107,12 @@ async def test_corrupt_file_is_recovered(tmp_path):
 @pytest.mark.anyio
 async def test_written_file_is_owner_only(tmp_path):
     path = tmp_path / "gacha.json"
-    await GachaStore(path).merge("1001", [record()], synced_at=1)
-    assert (path.stat().st_mode & 0o777) == 0o600
+    with patch.object(os, "chmod", wraps=os.chmod) as chmod:
+        await GachaStore(path).merge("1001", [record()], synced_at=1)
+    assert chmod.call_args.args[1] == 0o600
+    assert path.is_file()
+    if os.name == "posix":
+        assert (path.stat().st_mode & 0o777) == 0o600
 
 
 @pytest.mark.anyio

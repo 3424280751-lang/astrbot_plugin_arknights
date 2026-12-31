@@ -1,6 +1,7 @@
 import json
 import os
 import stat
+from unittest.mock import patch
 
 import pytest
 
@@ -130,9 +131,13 @@ async def test_all_users_returns_bound_accounts(tmp_path):
 async def test_file_is_private_and_valid_json(tmp_path):
     path = tmp_path / "users.json"
     store = Store(path)
-    await store.upsert_auth("u1", "tok", "n", [{"uid": "1", "nick_name": "A"}])
+    with patch.object(os, "chmod", wraps=os.chmod) as chmod:
+        await store.upsert_auth("u1", "tok", "n", [{"uid": "1", "nick_name": "A"}])
+    assert chmod.call_args.args[1] == 0o600
     assert json.loads(path.read_text(encoding="utf-8"))["users"]["u1"]["token"] == "tok"
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    # Windows st_mode only reflects the read-only attribute, not file ACLs.
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
 
 
 @pytest.mark.anyio

@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 sys.path.insert(0, str(Path(__file__).parents[1]))
 sys.path.insert(0, str(Path(__file__).parent))
 from framework_stub import ensure_framework_logger
+from rank_fixture import rank_html
 
 ensure_framework_logger()
 import dps_tool  # noqa: E402
@@ -46,9 +47,7 @@ def card_method():
 
 class DPSCardTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.rows = dps_tool.parse_rank_html(
-            Path(r"E:/GPT工作区/arkdps_fixture.html").read_text(encoding="utf-8")
-        )
+        self.rows = dps_tool.parse_rank_html(rank_html())
         self.render = AsyncMock(return_value=Path("card.jpg"))
         self.harness = SimpleNamespace(_render=self.render)
         self.method = card_method()

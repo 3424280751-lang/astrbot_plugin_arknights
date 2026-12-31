@@ -1,3 +1,5 @@
+> **0.6.1 · 2026-12-31**　修复本机图片代理停止后 `ark便签` 立绘和图标缺失。当前时装不可用时，依次尝试同一干员的默认立绘和头像。
+
 > **2026-11-02 定制版更新**：新增干员 DPS / 总伤查询与卡片、PRTS 干员总数和收集进度；`arkdps <干员>` 只报名字即可生成多技能卡，逐行展示各技能 DPS / 总伤 / 排名并高亮最高 DPS；优化干员列表、便签渲染及资源镜像，补充签到群通知与回归测试。
 
 > **2026-10-24 定制版更新**：保留已有专精、模组、潜能统计、助理立绘适配、签到补偿与查询优化；新增签到图片通知、随机羽毛笔彩蛋、`/arkmaa` 最新稳定版镜像下载和 `/ark海嗣` 随机动图，文字及图片帮助同步补充说明。彩蛋只在安全空白处随机出现，也可能不出现。
@@ -6,7 +8,7 @@
 
 > **2026-10-22 更新**：便签新增精二干员、专三技能、总收集模组、三级模组和拥有模组干员统计；干员列表与便签显示技能图标、专精菱形、模组等级徽章和潜能。基础证章（`typeIcon=original`）与未解锁模组不显示、不计数；专三按技能、模组干员按人数去重统计。图片渲染失败时文字回复也包含对应信息。
 
-> **个人维护的 0.4.6 改版**：基于 [Siq5005/astrbot_plugin_arknights](https://github.com/Siq5005/astrbot_plugin_arknights)，保留原作者署名和 MIT 许可证。新增各肉鸽主题的累计节点、通关次数、最高通关难度，以及接口提供的分结局最高难度。旧主题缺失的字段显示“未提供”，不根据近期记录推算累计最高值。
+> **个人维护的改版**：基于 [Siq5005/astrbot_plugin_arknights](https://github.com/Siq5005/astrbot_plugin_arknights)，保留原作者署名和 MIT 许可证。新增各肉鸽主题的累计节点、通关次数、最高通关难度，以及接口提供的分结局最高难度。旧主题缺失的字段显示“未提供”，不根据近期记录推算累计最高值。
 
 <div align="center">
 
@@ -17,7 +19,7 @@
 ### *罗德岛终端 · 明日方舟 AstrBot 插件*
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-Plugin-FFB400?style=for-the-badge&logo=python)](https://github.com/AstrBotDevs/AstrBot)
-[![Version](https://img.shields.io/badge/version-0.6.0-FFB400?style=for-the-badge)](#-更新日志)
+[![Version](https://img.shields.io/badge/version-0.6.1-FFB400?style=for-the-badge)](#-更新日志)
 [![License](https://img.shields.io/badge/license-MIT-FFB400?style=for-the-badge)](LICENSE)
 
 ### 🚀 基于森空岛官方接口的明日方舟查询工具
@@ -368,6 +370,11 @@ astrbot_plugin_arknights/
 
 ## 📜 更新日志
 
+### 0.6.1 (2026-12-31)
+
+- 为公开的方舟图片增加本机代理故障回退、图片校验和旧缓存复用。时装无法显示时隐藏对应的时装名。
+- 技能图标优先使用已知资源路径。补齐 DPS 解析依赖，离线测试不再依赖个人电脑上的网页快照。
+
 ### 0.6.0 (2026-11-12)
 
 - 新增 `ark卫戍排行`，默认统计本群已绑定角色的奖杯，支持查询全部绑定角色和刷新缓存。
@@ -572,7 +579,11 @@ astrbot_plugin_arknights/
 
 ### Q2: 安装后无法渲染图片？
 
-确认已执行 `playwright install chromium`。渲染失败时插件会降级为文本摘要，不会报错崩掉。
+**收到文字而没有卡片时**，先确认在 AstrBot 使用的 Python 环境中执行过 `python -m playwright install chromium`，检查浏览器启动和渲染超时日志。
+
+**有卡片但缺立绘或技能图标时**，检查插件的 `asset_proxy_url`。留空表示直连。如果未设置认证的本机回环代理拒绝连接，渲染器会短暂直连固定来源的公开游戏图片。远程代理、带认证的代理、非游戏资源和森空岛请求不参与这项回退。不要在日志或反馈中附带绑定信息。
+
+如果下载失败，渲染器可以临时使用已校验的旧图片。正常缓存保留 7 天，失败后等待 5 分钟再试。无需清除绑定或删除缓存。
 
 ### Q3: 提示凭证失效？
 

@@ -1,4 +1,4 @@
-"""Offline tests using only the supplied rendered fixture."""
+"""Offline tests using a deterministic ranking table."""
 
 import sys
 import unittest
@@ -7,6 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from framework_stub import ensure_framework_logger
+from rank_fixture import rank_html
 
 ensure_framework_logger()
 from dps_tool import (  # noqa: E402
@@ -23,7 +24,7 @@ from dps_tool import (  # noqa: E402
 class RankTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.html = Path(r"E:\GPT工作区\arkdps_fixture.html").read_text(encoding="utf-8")
+        cls.html = rank_html()
         cls.rows = parse_rank_html(cls.html)
 
     def test_parse(self):
@@ -324,9 +325,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
 
         import dps_tool
 
-        rows = parse_rank_html(
-            Path(r"E:\GPT工作区\arkdps_fixture.html").read_text(encoding="utf-8")
-        )
+        rows = parse_rank_html(rank_html())
         with tempfile.TemporaryDirectory(
             dir=Path(__file__).resolve().parent
         ) as directory:

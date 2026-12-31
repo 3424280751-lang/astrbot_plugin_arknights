@@ -2,9 +2,12 @@ import json
 import sys
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 sys.path.insert(0, str(Path(__file__).parent))
@@ -21,10 +24,12 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             url = (
                 "https://torappu.prts.wiki/assets/char_portrait/char_4064_mlynar_2.png"
             )
+            picture = BytesIO()
+            Image.new("RGBA", (3, 4), "navy").save(picture, "PNG")
             response = SimpleNamespace(
                 status=200,
                 headers={"content-type": "image/png"},
-                body=AsyncMock(return_value=b"image"),
+                body=AsyncMock(return_value=picture.getvalue()),
             )
             route = SimpleNamespace(
                 request=SimpleNamespace(resource_type="image", url=url),

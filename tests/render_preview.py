@@ -7,6 +7,7 @@ import random
 import re
 import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -344,11 +345,16 @@ ANNOUNCE_BODY = (
 
 
 async def main() -> None:
+    with tempfile.TemporaryDirectory(prefix="ark-preview-") as scratch:
+        await render_previews(Path(scratch))
+
+
+async def render_previews(scratch: Path) -> None:
     random.seed(int(os.environ.get("AK_PREVIEW_SEED", "20261112")))
     root = Path(__file__).resolve().parents[1]
     preview_dir = root / "docs" / "preview"
     preview_dir.mkdir(parents=True, exist_ok=True)
-    renderer = Renderer(Path("/tmp/akrender"), 60000)
+    renderer = Renderer(scratch, 60000)
 
     note = build_note_context(PLAYER, now=NOW)
     sanity = build_sanity_context(PLAYER, now=NOW)
@@ -427,4 +433,5 @@ async def main() -> None:
     await renderer.close()
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

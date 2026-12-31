@@ -28,6 +28,7 @@ from PIL import Image
 
 from . import templates
 from .easter_eggs import decorate_html
+from .game_images import GameImages, game_image, read_asset
 
 ASSET_PATTERN = re.compile(r"__ASSET__/([A-Za-z0-9_./-]+)")
 CACHE_MAX_AGE_SECONDS = 300
@@ -99,6 +100,7 @@ class Renderer:
         self.cache_dir = Path(cache_dir)
         self.timeout_ms = timeout_ms
         self.proxy_url = proxy_url.strip()
+        self._game_images = GameImages(self.proxy_url)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._template_cache: dict[str, str] = {}
         self._env = jinja2.Environment(
@@ -148,6 +150,7 @@ class Renderer:
         """Shut the browser down and release Playwright."""
         async with self._lock:
             await self._stop_locked()
+            await self._game_images.close()
 
     async def prewarm_avatars(self, store, client) -> None:
         """Warm bound accounts' avatar cache without blocking plugin startup.
@@ -343,6 +346,9 @@ class Renderer:
                 urls.append(
                     f"https://torappu.prts.wiki/assets/char_avatar/{quote(Path(name).stem)}_2.png"
                 )
+            elif path.startswith("skill_icon/skill_icon_"):
+                # Known asset layout. Avoid a large index lookup for every cold cache.
+                urls.append(f"{resource}/skill/{quote(name)}")
             else:
                 async with self._index_lock:
                     if self._basename_index is None:
@@ -420,67 +426,73 @@ class Renderer:
         )
         disk = asset_dir / (hashlib.sha256(request.url.encode()).hexdigest() + ".bin")
         failed_disk = disk.with_suffix(".failed")
-        if not cached and public_asset and failed_disk.is_file():
-            try:
-                if time.time() - failed_disk.stat().st_mtime < CACHE_MAX_AGE_SECONDS:
-                    await route.abort()
-                    return
-            except OSError as exc:
-                logger.warning("Failed to read public image failure cache: %s", exc)
-        if not cached and public_asset and disk.is_file():
-            try:
-                if time.time() - disk.stat().st_mtime < 7 * 86400:
-                    header, body = disk.read_bytes().split(b"\n", 1)
-                    cached = (body, header.decode("ascii"))
-            except (OSError, ValueError, UnicodeError):
-                pass
+        stale = None
+        using_stale = False
+        known = game_image(request.url)
+        if not cached and public_asset:
+            asset = read_asset(disk, validate=known)
+            if asset:
+                pair, written = asset
+                if time.time() - written < 7 * 86400:
+                    cached = pair
+                elif known:
+                    stale = pair
+            if not cached:
+                try:
+                    recent_failure = (
+                        time.time() - failed_disk.stat().st_mtime
+                        < CACHE_MAX_AGE_SECONDS
+                    )
+                except OSError:
+                    recent_failure = False
+                if recent_failure:
+                    if stale is None:
+                        await route.abort()
+                        return
+                    cached, using_stale = stale, True
         try:
-            if cached:
-                body, content_type = cached
-            else:
+            if not cached:
                 async with self._image_slots:
                     urls = await self._public_image_candidates(request.url, route)
                     attempts = []
+                    if len(self._mirror_attempts) >= 512:
+                        self._mirror_attempts.pop(next(iter(self._mirror_attempts)))
                     self._mirror_attempts[request.url] = attempts
-                    body = b""
-                    for url in urls:
+                    try:
+                        cached = await asyncio.wait_for(
+                            self._game_images.fetch(route, urls, attempts),
+                            timeout=10 if known else 30,
+                        )
+                    except asyncio.TimeoutError:
+                        cached = None
+                if not cached:
+                    if public_asset:
                         try:
-                            response = await route.fetch(url=url, timeout=30000)
-                            attempts.append(f"{url}: HTTP {response.status}")
-                            content_type = response.headers.get(
-                                "content-type", "image/png"
-                            ).split(";")[0]
-                            if response.status == 200 and content_type.startswith(
-                                "image/"
-                            ):
-                                body = await response.body()
-                                break
-                        except Exception as exc:
-                            attempts.append(f"{url}: {type(exc).__name__}")
-                            continue
-                    if not body:
-                        logger.warning("Public image download failed: %s", request.url)
-                        if public_asset:
-                            try:
-                                asset_dir.mkdir(exist_ok=True)
-                                failed_disk.touch()
-                            except OSError as exc:
-                                logger.warning(
-                                    "Failed to cache public image failure: %s", exc
-                                )
+                            asset_dir.mkdir(exist_ok=True)
+                            failed_disk.touch()
+                        except OSError as exc:
+                            logger.warning(
+                                "Failed to record image retry delay: %s", exc
+                            )
+                    if not stale:
+                        logger.warning(
+                            "Image unavailable on %s", urlsplit(request.url).hostname
+                        )
                         await route.abort()
                         return
-                if public_asset and len(body) <= 4_000_000:
+                    cached, using_stale = stale, True
+                if public_asset and not using_stale and len(cached[0]) <= 4_000_000:
                     try:
                         asset_dir.mkdir(exist_ok=True)
                         temporary = disk.with_suffix(f".{uuid.uuid4().hex}.tmp")
                         temporary.write_bytes(
-                            content_type.encode("ascii") + b"\n" + body
+                            cached[1].encode("ascii") + b"\n" + cached[0]
                         )
                         temporary.replace(disk)
                         failed_disk.unlink(missing_ok=True)
                     except OSError:
                         pass
+            body, content_type = cached
             if (
                 any(part in request.url for part in ("/skin/", "/char_portrait/"))
                 and request.url not in self._portrait_bounds
@@ -543,7 +555,7 @@ class Renderer:
 
                 except Exception:
                     pass
-            if len(body) <= 4_000_000:
+            if not using_stale and len(body) <= 4_000_000:
                 if len(self._image_cache) >= 256:
                     self._image_cache.pop(next(iter(self._image_cache)))
                 self._image_cache[request.url] = (body, content_type)
@@ -596,7 +608,27 @@ class Renderer:
             html, wait_until="domcontentloaded", timeout=self.timeout_ms
         )
         await page.evaluate(
-            "timeout => Promise.race([Promise.all(Array.from(document.images).map(img => img.complete ? null : new Promise(resolve => { img.onload = resolve; img.onerror = resolve; }))), new Promise(resolve => setTimeout(resolve, timeout))])",
+            """timeout => {
+              const wait = img => img.complete ? null : new Promise(done => {
+                img.onload = img.onerror = done;
+              });
+              const load = async img => {
+                await wait(img);
+                if (img.naturalWidth || !img.matches('.assistant-art img[data-portrait]')) return;
+                const caption = img.parentElement.querySelector('.artwork-caption');
+                if (caption) caption.hidden = true;
+                for (const url of [img.dataset.portrait, img.dataset.avatar]) {
+                  if (!url || url === img.src) continue;
+                  img.src = url;
+                  await wait(img);
+                  if (img.naturalWidth) break;
+                }
+              };
+              return Promise.race([
+                Promise.all(Array.from(document.images, load)),
+                new Promise(done => setTimeout(done, timeout))
+              ]);
+            }""",
             timeout_ms or 25000,
         )
         await self._fit_secretary_artwork(page)

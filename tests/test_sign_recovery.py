@@ -1,9 +1,12 @@
 import ast
 import asyncio
 import json
+import sys
+import types
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 
@@ -20,7 +23,7 @@ def load_sign_methods():
     }
     for node in ast.walk(tree):
         if (
-            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
             and node.name in wanted
         ):
             methods.append(node)
@@ -29,6 +32,9 @@ def load_sign_methods():
         return None
 
     namespace = {
+        "__name__": "sign_check.main",
+        "__package__": "sign_check",
+        "render_sign_picture": lambda *_: None,
         "Path": Path,
         "datetime": datetime,
         "ZoneInfo": ZoneInfo,
@@ -62,12 +68,22 @@ def test_recovery_persists_results_and_retries_only_failed_delivery(tmp_path):
             self.calls = 0
             self.sent = []
             self.fail = True
+            self.context = SimpleNamespace(
+                get_platform_inst=lambda _: SimpleNamespace(
+                    bot=SimpleNamespace(call_action=self.members)
+                )
+            )
+
+        async def members(self, method, group_id, no_cache):
+            assert method == "get_group_member_list" and no_cache
+            assert group_id in (11, 22, 33)
+            return [{"user_id": 77 if group_id != 33 else 88}]
 
         async def users(self):
-            return {"owner": {"bindings": [{"nick_name": "Doctor"}]}}
+            return {"77": {"bindings": [{"nick_name": "Doctor"}]}}
 
         async def groups(self):
-            return [{"umo": "group-a"}, {"umo": "group-b"}]
+            return [{"umo": f"test:GroupMessage:{gid}"} for gid in (11, 22, 33)]
 
         async def _sign_in_user(self, key, user):
             self.calls += 1
@@ -77,7 +93,8 @@ def test_recovery_persists_results_and_retries_only_failed_delivery(tmp_path):
             return "Doctor: signed"
 
         async def _notify(self, target, text):
-            if target == "group-b" and self.fail:
+            assert "Doctor: signed" in text
+            if target == "test:GroupMessage:22" and self.fail:
                 return False
             self.sent.append(target)
             return True
@@ -94,12 +111,15 @@ def test_recovery_persists_results_and_retries_only_failed_delivery(tmp_path):
     async def scenario():
         first = Harness()
         await first._auto_sign_job()
-        assert first.calls == 1 and first.sent == ["group-a"]
+        assert first.calls == 1 and first.sent == ["test:GroupMessage:11"]
         second = Harness()
         second.fail = False
         await second._auto_sign_job()
-        assert second.calls == 0 and second.sent == ["group-b"]
+        assert second.calls == 0 and second.sent == ["test:GroupMessage:22"]
         await second._auto_sign_job()
-        assert second.calls == 0 and second.sent == ["group-b"]
+        assert second.calls == 0 and second.sent == ["test:GroupMessage:22"]
 
-    asyncio.run(scenario())
+    package = types.ModuleType("sign_check")
+    package.__path__ = [str(Path(__file__).resolve().parents[1])]
+    with patch.dict(sys.modules, {"sign_check": package}):
+        asyncio.run(scenario())

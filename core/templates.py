@@ -2546,10 +2546,12 @@ h1 { font-size:34px; margin-bottom:8px; }
         <div class="assistant rarity-{{ note.secretary.stars }}">
           <div class="assistant-art">
             {% if note.secretary.portrait %}
-            <img src="{{ note.secretary.portrait }}" alt="{{ note.secretary.name }}" />
+            <img src="{{ note.secretary.portrait }}" alt="{{ note.secretary.name }}"
+                 data-portrait="{{ note.secretary.backup_portrait|default('') }}"
+                 data-avatar="{{ note.secretary.backup_avatar|default('') }}" />
             {% endif %}
             <span class="tick"></span>
-            {% if note.secretary.artwork_name %}<span style="position:absolute;bottom:8px;right:8px;z-index:2;font-size:12px;color:var(--muted);background:#101521bb;padding:3px 6px;border-radius:3px">{{ note.secretary.artwork_name }}</span>{% endif %}
+            {% if note.secretary.artwork_name %}<span class="artwork-caption" style="position:absolute;bottom:8px;right:8px;z-index:2;font-size:12px;color:var(--muted);background:#101521bb;padding:3px 6px;border-radius:3px">{{ note.secretary.artwork_name }}</span>{% endif %}
           </div>
           <div class="assistant-badge">
             {% if note.secretary.profession_icon %}

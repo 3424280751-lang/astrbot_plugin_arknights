@@ -76,7 +76,7 @@ from .core.store import Store
 from .core.templates import BASE_CSS
 
 PLUGIN_NAME = "astrbot_plugin_arknights"
-PLUGIN_VERSION = "0.6.0"
+PLUGIN_VERSION = "0.6.1"
 
 # How often the health watchdog probes the self-hosted service, and how many
 # consecutive bad observations it takes to raise an alert. The service writes
@@ -432,12 +432,14 @@ class ArknightsPlugin(Star):
                 ),
                 id="arknights_sign_startup_recovery",
                 replace_existing=True,
+                misfire_grace_time=300,
             )
             self.scheduler.add_job(
                 self._recover_sign_job,
                 IntervalTrigger(minutes=15),
                 id="arknights_sign_delivery_recovery",
                 replace_existing=True,
+                misfire_grace_time=300,
                 max_instances=1,
                 coalesce=True,
             )
@@ -3108,7 +3110,7 @@ class ArknightsPlugin(Star):
         # 被 @ 唤醒时用户没有漏写前缀，不能抢答
         if event.is_at_or_wake_command:
             return
-        if any(isinstance(seg, (At, AtAll, Reply)) for seg in event.get_messages()):
+        if any(isinstance(seg, At | AtAll | Reply) for seg in event.get_messages()):
             return
         cmd = re.sub(r"^[/!！.。,，、]+", "", raw).strip()
         cmd = re.split(r"\s+", cmd, maxsplit=1)[0]

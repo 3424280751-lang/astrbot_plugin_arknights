@@ -12,6 +12,7 @@ from typing import Any
 
 from .assets import (
     char_avatar,
+    char_portrait,
     owned_secretary_artworks,
     profession_icon,
     rarity_icon,
@@ -272,6 +273,8 @@ def build_note_context(
             else secretary_portrait(
                 secretary_id, str(secretary.get("skinId") or ""), secretary_mode
             ),
+            "backup_portrait": char_portrait(secretary_id, 1) if secretary_id else "",
+            "backup_avatar": char_avatar(secretary_id) if secretary_id else "",
             "artwork_name": artwork["name"] if artwork else "",
             "artwork_pool_size": len(artwork_pool),
             "profession_icon": profession_icon(

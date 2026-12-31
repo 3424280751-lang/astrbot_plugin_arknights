@@ -37,21 +37,21 @@ if not (ASTRBOT_ROOT / "data" / "plugins").is_dir():
 sys.path.insert(0, str(PLUGIN_ROOT))
 sys.path.insert(0, str(ASTRBOT_ROOT))
 
-# `data.plugins.<name>` must resolve to THIS checkout, not to whatever the
-# AstrBot install symlinks there. Without this the script silently tests the
-# primary checkout's HEAD — a run can pass while the code under test is not the
-# code being changed. The bridge directory exists only because an importable
-# package must be named `astrbot_plugin_arknights`, while a worktree of this
-# repo is usually named something else.
-_ASTRBOT_PLUGINS = ASTRBOT_ROOT / "data" / "plugins"
-_BRIDGE = Path(tempfile.mkdtemp(prefix="ark-integration-"))
-(_BRIDGE / PLUGIN_NAME).symlink_to(PLUGIN_ROOT, target_is_directory=True)
-_data_pkg = types.ModuleType("data")
-_data_pkg.__path__ = []
-_plugins_pkg = types.ModuleType("data.plugins")
-_plugins_pkg.__path__ = [str(_BRIDGE), str(_ASTRBOT_PLUGINS)]
-sys.modules["data"] = _data_pkg
-sys.modules["data.plugins"] = _plugins_pkg
+# Use the checkout directly. Windows symlinks may need elevated privileges,
+# and parallel test runs must not share bindings, images or cache files.
+_SANDBOX = tempfile.TemporaryDirectory(prefix="ark-integration-")
+_TEST_DIR = Path(_SANDBOX.name)
+for package, directory in (
+    ("data", ASTRBOT_ROOT / "data"),
+    ("data.plugins", ASTRBOT_ROOT / "data" / "plugins"),
+    (f"data.plugins.{PLUGIN_NAME}", PLUGIN_ROOT),
+):
+    mod = types.ModuleType(package)
+    mod.__path__ = [str(directory)]
+    sys.modules[package] = mod
+    if "." in package:
+        parent, _, child = package.rpartition(".")
+        setattr(sys.modules[parent], child, mod)
 
 import data.plugins.astrbot_plugin_arknights.main as plugin_module  # noqa: E402
 from astrbot.core.star.star_handler import star_handlers_registry  # noqa: E402
@@ -350,7 +350,7 @@ async def main() -> int:
     check("根目录有 CHANGELOG.md", _changelog_path.is_file(), str(_changelog_path))
     if _changelog_path.is_file():
         _cl_text = _changelog_path.read_text(encoding="utf-8")
-        _cl_headings = re.findall(r"^###\s+(\d+\.\d+\.\d+)", _cl_text, re.M)
+        _cl_headings = re.findall(r"^#{2,3}\s+(\d+\.\d+\.\d+)", _cl_text, re.M)
         check("CHANGELOG.md 至少有一个版本标题", bool(_cl_headings), _cl_headings[:3])
         check(
             "CHANGELOG.md 最新版本与插件版本一致",
@@ -505,9 +505,9 @@ async def main() -> int:
     plugin = plugin_module.ArknightsPlugin(
         context=SimpleNamespace(send_message=None), config={"feed_source": "official"}
     )
-    plugin.store = Store(Path("/tmp/ak-integration/users.json"))
+    plugin.store = Store(_TEST_DIR / "users.json")
     plugin.store.path.unlink(missing_ok=True)
-    renderer = Renderer(Path("/tmp/ak-integration/cache"), 30000)
+    renderer = Renderer(_TEST_DIR / "cache", 30000)
     plugin._renderer = renderer
 
     # ── 公告：列表出图、按编号看正文、失败给出明确提示 ──
@@ -713,7 +713,7 @@ async def main() -> int:
             context=SimpleNamespace(send_message=capture_poll),
             config={"feed_source": "official", "feed_exclude_keywords": exclude},
         )
-        polled.store = Store(Path("/tmp/ak-integration/users.json"))
+        polled.store = Store(_TEST_DIR / "users.json")
         polled.store.path.unlink(missing_ok=True)
         await polled.store.set_announce_sub("10001", "test:PrivateMessage:10001", True)
         await polled.store.set_announce_watermark(watermark)
@@ -847,14 +847,14 @@ async def main() -> int:
         # The first render pretends the full card is too tall to deliver; the
         # retry must be a cover-only rebuild of body_html.
         rendered.append(data)
-        return Path("/tmp/ark-integration/cover.png") if len(rendered) == 2 else None
+        return _TEST_DIR / "cover.png" if len(rendered) == 2 else None
 
     async def poll_with(record, render):
         cover_plugin = plugin_module.ArknightsPlugin(
             context=SimpleNamespace(send_message=capture),
             config={"feed_source": "official"},
         )
-        cover_plugin.store = Store(Path("/tmp/ak-integration/users.json"))
+        cover_plugin.store = Store(_TEST_DIR / "users.json")
         cover_plugin.store.path.unlink(missing_ok=True)
         await cover_plugin.store.set_announce_sub(
             "2260442041", "coe:GroupMessage:454206542", True
@@ -954,7 +954,7 @@ async def main() -> int:
         built = plugin_module.ArknightsPlugin(
             context=SimpleNamespace(send_message=capture), config=config or {}
         )
-        built.store = Store(Path("/tmp/ak-integration/users.json"))
+        built.store = Store(_TEST_DIR / "users.json")
         built.store.path.unlink(missing_ok=True)
         built._feed = feed
         if announce_records is not None:
@@ -1278,6 +1278,9 @@ async def main() -> int:
     plugin.skland.get_rogue_info = fake_rogue_info
     plugin.skland.get_player_info = fake_player_info
     plugin.skland.sign_arknights = fake_sign
+    # The source-selection scenarios replaced the plugin instance. Reuse the
+    # test-owned renderer so initialize() cannot orphan a second browser.
+    plugin._renderer = renderer
 
     # Unbound user
     await plugin.store.remove_user("10001")
@@ -1415,13 +1418,31 @@ async def main() -> int:
         "sign time parses",
         plugin._parse_sign_time(plugin.config["sign_time"]) == (3, 30),
     )
-    await plugin.initialize()
-    check("scheduler starts with two jobs", plugin.scheduler is not None)
+    # Scheduling does not depend on live player data or background browser jobs.
+    # The earlier card checks already exercise the rendering pipeline.
+    from unittest.mock import AsyncMock, patch
+
+    with (
+        patch.object(plugin, "_refresh_prts_total", new_callable=AsyncMock),
+        patch.object(plugin, "_warm_dps_cache", new_callable=AsyncMock),
+        patch.object(plugin_module.Renderer, "prewarm_avatars", new_callable=AsyncMock),
+    ):
+        await plugin.initialize()
+    check("scheduler starts", plugin.scheduler is not None)
     # APScheduler defaults misfire_grace_time to one second, so a run delayed by
     # an event-loop stall is skipped outright — a skipped announce poll means the
     # push slips a whole interval. Every job must carry a generous grace.
     jobs = {job.id: job for job in plugin.scheduler.get_jobs()}
-    check("四个定时任务都已注册", len(jobs) == 4, sorted(jobs))
+    expected = {
+        "arknights_prts_total",
+        "arknights_auto_sign",
+        "arknights_sanity_poll",
+        "arknights_announce_poll",
+        "arknights_health_watch",
+        "arknights_sign_startup_recovery",
+        "arknights_sign_delivery_recovery",
+    }
+    check("七个定时任务都已注册", set(jobs) == expected, sorted(jobs))
     check(
         "每个定时任务都有足够的 misfire 宽限",
         all((job.misfire_grace_time or 0) >= 300 for job in jobs.values()),

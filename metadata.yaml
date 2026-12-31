@@ -20,7 +20,7 @@ desc: |-
 
   所有指令以 `ark` 开头，与 `astrbot_plugin_endfield` 等插件不冲突。
 short_desc: 明日方舟数据查询、抽卡分析与签到
-version: "0.6.0"
+version: "0.6.1"
 author: Coe
 repo: https://github.com/3424280751-lang/astrbot_plugin_arknights
 astrbot_version: ">=4.16,<5"
